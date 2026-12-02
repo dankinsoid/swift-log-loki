@@ -58,6 +58,18 @@ app.logger = Logger(label: app.logger.label, factory: { label in
 
 For more information about Logging in [Swift Vapor](https://vapor.codes) take a look at the [Official Documentation](https://docs.vapor.codes/basics/logging/). 
 
+### Durable Delivery
+
+By default a batch that fails to send is dropped. With an outbox, batches are stored on disk and survive offline periods and app kills: deleted on 2xx, retried with backoff on network errors, 408, 429 and 5xx, dropped on other 4xx, oldest evicted past `maxBytes`.
+
+```swift
+var value = TelemetryEndpoint.Value(url: yourLokiURL)
+value.setBasicAuthorization(user: "user", password: "password")
+let endpoint = TelemetryEndpoint(value) // mutable at runtime via endpoint.update { ... }
+let outbox = try LokiOutbox(endpoint: endpoint, directory: applicationSupport.appendingPathComponent("loki-outbox"))
+LoggingSystem.bootstrap { LokiLogHandler(label: $0, outbox: outbox) }
+```
+
 ## API documentation
 
 For more information visit the [API reference](https://timozacherl.com/swift-log-loki/documentation/loggingloki/).
