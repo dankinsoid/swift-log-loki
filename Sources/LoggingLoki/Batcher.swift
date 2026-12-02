@@ -10,8 +10,11 @@ final actor Batcher {
 
     private let batchSize: Int
     let maxBatchTimeInterval: TimeInterval?
+    private let outbox: LokiOutbox?
 
     private var timer: Task<Void, Error>?
+    /// Tail of the chain that hands batches to `outbox` one after another, keeping their order.
+    private var storing: Task<Void, Never>?
 
     var batch: Batch?
 
@@ -21,7 +24,8 @@ final actor Batcher {
          lokiURL: URL,
          sendDataAsJSON: Bool,
          batchSize: Int,
-         maxBatchTimeInterval: TimeInterval?)
+         maxBatchTimeInterval: TimeInterval?,
+         outbox: LokiOutbox? = nil)
     {
         self.session = session
         self.auth = auth
@@ -30,6 +34,10 @@ final actor Batcher {
         self.sendDataAsJSON = sendDataAsJSON
         self.batchSize = batchSize
         self.maxBatchTimeInterval = maxBatchTimeInterval
+        self.outbox = outbox
+        if let outbox {
+            Task { await outbox.outbox.drain() }
+        }
     }
 
     func addEntryToBatch(_ log: LokiLog, with labels: LokiLabels) {
@@ -52,10 +60,16 @@ final actor Batcher {
     }
 
     /// Sends the pending batch, if any, and waits until the request completes.
+    /// With an outbox, waits until it stops delivering: empty, or backing off after a failure.
     func flush() async {
-        guard let batch = takeBatch() else { return }
-        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-            send(batch) { continuation.resume() }
+        if let batch = takeBatch() {
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                send(batch) { continuation.resume() }
+            }
+        }
+        if let outbox {
+            await storing?.value
+            await outbox.outbox.flush()
         }
     }
 
@@ -74,6 +88,19 @@ final actor Batcher {
     }
 
     private func send(_ batch: Batch, completion: @escaping () -> Void) {
+        if let outbox {
+            let previous = storing
+            storing = Task {
+                await previous?.value
+                do {
+                    try await outbox.outbox.enqueue(batch.encoded(asJSON: outbox.sendAsJSON).data)
+                } catch {
+                    debugPrint(error)
+                }
+                completion()
+            }
+            return
+        }
         session.send(batch, url: lokiURL, headers: headers, auth: auth, sendAsJSON: sendDataAsJSON) { result in
             if case let .failure(failure) = result {
                 debugPrint(failure)

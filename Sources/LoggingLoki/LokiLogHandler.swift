@@ -38,7 +38,8 @@ public struct LokiLogHandler: LogHandler {
         maxBatchTimeInterval: TimeInterval? = 5 * 60,
         session: LokiSession,
         includeLabels: LabelsSet = Self.defaultIndexedLabels,
-        metadataProvider: Logger.MetadataProvider? = nil
+        metadataProvider: Logger.MetadataProvider? = nil,
+        outbox: LokiOutbox? = nil
     ) {
         self.label = label
         let url: URL
@@ -71,7 +72,8 @@ public struct LokiLogHandler: LogHandler {
                 lokiURL: url,
                 sendDataAsJSON: sendAsJSON,
                 batchSize: batchSize,
-                maxBatchTimeInterval: maxBatchTimeInterval
+                maxBatchTimeInterval: maxBatchTimeInterval,
+                outbox: outbox
             )
             $0[label] = result
             return result
@@ -136,6 +138,32 @@ public struct LokiLogHandler: LogHandler {
         )
     }
     
+    /// Initializes a ``LokiLogHandler`` whose batches are stored in `outbox` and delivered from disk,
+    /// so they survive offline periods and app kills. Pass the same outbox to every handler.
+    public init(
+        label: String,
+        logLevel: Logger.Level = .info,
+        outbox: LokiOutbox,
+        batchSize: Int = 10,
+        maxBatchTimeInterval: TimeInterval? = 5 * 60,
+        indexedMetadataKeys: LabelsSet = Self.defaultIndexedLabels,
+        metadataProvider: Logger.MetadataProvider? = nil
+    ) {
+        self.init(
+            label: label,
+            logLevel: logLevel,
+            // Unused: the outbox's transport owns the URL.
+            lokiURL: outbox.outbox.directory,
+            sendAsJSON: outbox.sendAsJSON,
+            batchSize: batchSize,
+            maxBatchTimeInterval: maxBatchTimeInterval,
+            session: URLSession.shared,
+            includeLabels: indexedMetadataKeys,
+            metadataProvider: metadataProvider,
+            outbox: outbox
+        )
+    }
+
     /// Sends every pending batch of every handler now and waits until the requests complete.
     ///
     /// Call it when the process is about to be suspended or terminated (e.g. an iOS app entering the background),
